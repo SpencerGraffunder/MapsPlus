@@ -1,0 +1,165 @@
+name: Create Maps Plus app
+run-name: "Maps Plus (${{ inputs.display_name }} / run ${{ github.run_number }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "URL to the decrypted Google Maps base IPA"
+        required: true
+        default: "https://decrypt.stream/api/v1/download/com.google.Maps?region=us"
+        type: string
+      display_name:
+        description: "App display name"
+        required: true
+        default: "Maps Plus"
+        type: string
+      bundle_id:
+        description: "Bundle id (keep the .plus suffix to coexist with App Store Maps)"
+        required: true
+        default: "com.google.Maps.plus"
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build tweak + Package IPA
+    runs-on: [self-hosted, nuclear-mac]
+    env:
+      PATH: /Users/spencer/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+    steps:
+      - name: Ensure brew deps
+        run: |
+          brew list wget >/dev/null 2>&1 || brew install wget
+          brew list pipx >/dev/null 2>&1 || brew install pipx
+          brew list make >/dev/null 2>&1 || brew install make
+          brew list dpkg >/dev/null 2>&1 || brew install dpkg
+
+      - name: Clean workspace state (self-hosted runners persist the workspace)
+        run: rm -rf "$GITHUB_WORKSPACE"/* "$GITHUB_WORKSPACE"/.[!.]* 2>/dev/null || true
+
+      - uses: actions/checkout@v6
+
+      - name: Set PATH / THEOS
+        run: |
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "THEOS=${{ github.workspace }}/theos" >> "$GITHUB_ENV"
+
+      - name: Cache Theos
+        id: theos
+        uses: actions/cache@v5
+        env:
+          cache-name: theos_cache_9bc7340
+        with:
+          path: theos/
+          key: ${{ env.cache-name }}
+          restore-keys: ${{ env.cache-name }}
+
+      - name: Setup Theos
+        if: steps.theos.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: theos/theos
+          ref: 9bc73406cf80b711ef4d02c15ff1dedc4478a275
+          path: theos
+          submodules: recursive
+
+      - name: Download iOS SDK
+        if: steps.theos.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks/
+          cd sdks
+          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
+          git checkout
+          mkdir -p "$THEOS/sdks"
+          mv *.sdk "$THEOS/sdks"
+
+      - name: Build MapsPlus.dylib
+        run: |
+          STAMP="$(date +%-y.%-m.%-d)-${{ github.run_number }}"
+          echo "APP_VERSION=$STAMP" >> "$GITHUB_ENV"
+          make clean package DEBUG=0 FINALPACKAGE=1 MP_VERSION="$STAMP"
+          file .theos/obj/MapsPlus.dylib | grep 'Mach-O 64-bit'
+          otool -l .theos/obj/MapsPlus.dylib | grep -A2 LC_ID_DYLIB
+
+      - name: Hide sensitive inputs
+        uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
+        with:
+          exclude_inputs: bundle_id,display_name,ipa_url
+
+      - name: Download and validate base IPA
+        run: |
+          wget "${{ github.event.inputs.ipa_url }}" --no-verbose --tries=3 --retry-connrefused -O maps-base.ipa
+          file_type=$(file --mime-type -b maps-base.ipa)
+          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
+            echo "::error::Validation failed: not a valid IPA. Detected type: $file_type."
+            exit 1
+          fi
+          python3 scripts/check_base.py maps-base.ipa
+
+      - name: Install cyan
+        run: pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/740d3716dcd98c20c000f12cdb88f1f0b2a533a4.zip
+
+      - name: Inject tweak into base IPA
+        run: |
+          cyan -i maps-base.ipa -o MapsPlus_injected.ipa -uwef .theos/obj/MapsPlus.dylib \
+            -n "${{ github.event.inputs.display_name }}" \
+            -b ${{ github.event.inputs.bundle_id }}
+
+      - name: Audit built IPA
+        run: python3 scripts/audit_ipa.py MapsPlus_injected.ipa "${{ github.event.inputs.bundle_id }}"
+
+      - name: Rename asset
+        run: |
+          NEW="MapsPlus-${APP_VERSION}.ipa"
+          mv MapsPlus_injected.ipa "$NEW"
+          echo "IPA_NAME=$NEW" >> "$GITHUB_ENV"
+
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: mapsplus-${{ github.run_number }}
+          name: "Maps Plus (${{ env.APP_VERSION }})"
+          files: ${{ env.IPA_NAME }}
+          body: |
+            Modified Google Maps: ding-only turn cues with adjustable lead distance,
+            ad + sponsored suppression. Injected tweak on the current decrypted App
+            Store base (exact base URL in the workflow run).
+            Install via LiveContainer / Sideloadly / ESign. Bundle id
+            `${{ github.event.inputs.bundle_id }}` coexists with App Store Maps.
+          draft: false
+
+      - name: Prune superseded releases (newest-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # API-only deletes: no guaranteed git checkout on the shared runner,
+          # so avoid `gh release delete --cleanup-tag` (it shells out to git).
+          TAG="mapsplus-${{ github.run_number }}"
+          OLD_TAGS=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+                      --jq '.[].tag_name' \
+                    | grep -E '^mapsplus-[0-9]+$' \
+                    | grep -v -x "$TAG" || true)
+          for OLD in $OLD_TAGS; do
+            echo "Pruning superseded release $OLD"
+            REL_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$OLD" --jq .id)
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$REL_ID"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$OLD" || true
+          done
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mapsplus-ipa
+          path: ${{ env.IPA_NAME }}
+
+      - name: Output Release URL
+        run: |
+          echo "::notice::Release: https://github.com/${{ github.repository }}/releases"
