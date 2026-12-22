@@ -4,6 +4,7 @@
 #import "MPDingPlayer.h"
 #import "MPTurnTracker.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 @import AVFoundation;
 
 #pragma mark - utterance parsing
@@ -112,7 +113,24 @@ static BOOL MPSpeakUtterance(id self, SEL _cmd, AVSpeechUtterance *utterance) {
         } @catch (NSException *e) {
             MPLog(@"utterance handling failed: %@", e);
         }
-        return YES;   // pretend it spoke (fires delegate callbacks? not invoked — acceptable)
+        // Keep Maps' guidance audio state machine happy: real speech would
+        // call these back; without them ducking could stay engaged.
+        __weak AVSpeechSynthesizer *synth = (AVSpeechSynthesizer *)self;
+        id del = ((AVSpeechSynthesizer *)self).delegate;
+        SEL started = @selector(speechSynthesizer:didStartSpeakingUtterance:);
+        SEL finished = @selector(speechSynthesizer:didFinishSpeakingUtterance:);
+        if (del && [del respondsToSelector:started]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ((void (*)(id, SEL, id, id))objc_msgSend)(del, started, synth, utterance);
+            });
+        }
+        if (del && [del respondsToSelector:finished]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                ((void (*)(id, SEL, id, id))objc_msgSend)(del, finished, synth, utterance);
+            });
+        }
+        return YES;
     }
     return ((BOOL (*)(id, SEL, AVSpeechUtterance *))MPOriginalSpeak)(self, _cmd, utterance);
 }

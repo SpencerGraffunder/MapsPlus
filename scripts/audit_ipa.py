@@ -23,7 +23,7 @@ fw = [n for n in names if n.startswith(f'Payload/{app}/Frameworks/') and n.endsw
 print('framework dylibs:', [n.split('/')[-1] for n in fw])
 if not any('MapsPlus.dylib' in n for n in fw):
     fails.append('Frameworks/MapsPlus.dylib missing')
-if any('Watch' in n for n in names[:10**9] and '.app/' in n and '/Watch/' in n):
+if any('/Watch/' in n or n.endswith('.watchdir') for n in names):
     fails.append('watch app still present')
 
 # Main binary Mach-O audit

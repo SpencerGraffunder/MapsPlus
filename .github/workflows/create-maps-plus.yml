@@ -29,83 +29,75 @@ permissions:
 
 jobs:
   package:
-    name: Build tweak + Package IPA
-    runs-on: [self-hosted, nuclear-mac]
+    name: Build tweak + Package IPA (Linux)
+    runs-on: ubuntu-latest
     env:
-      PATH: /Users/spencer/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      THEOS: ${{ github.workspace }}/theos
 
     steps:
-      - name: Ensure brew deps
+      - name: Install OS dependencies
         run: |
-          brew list wget >/dev/null 2>&1 || brew install wget
-          brew list pipx >/dev/null 2>&1 || brew install pipx
-          brew list make >/dev/null 2>&1 || brew install make
-          brew list dpkg >/dev/null 2>&1 || brew install dpkg
-
-      - name: Clean workspace state (self-hosted runners persist the workspace)
-        run: rm -rf "$GITHUB_WORKSPACE"/* "$GITHUB_WORKSPACE"/.[!.]* 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y rsync zip xz-utils unzip fakeroot libxml2-utils
 
       - uses: actions/checkout@v6
 
-      - name: Set PATH / THEOS
-        run: |
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
-          echo "THEOS=${{ github.workspace }}/theos" >> "$GITHUB_ENV"
-
-      - name: Cache Theos
+      - name: Cache theos + SDK + toolchain
         id: theos
-        uses: actions/cache@v5
-        env:
-          cache-name: theos_cache_9bc7340
+        uses: actions/cache@v4
         with:
           path: theos/
-          key: ${{ env.cache-name }}
-          restore-keys: ${{ env.cache-name }}
+          key: theos-linux-mapsplus-v1
 
       - name: Setup Theos
         if: steps.theos.outputs.cache-hit != 'true'
-        uses: actions/checkout@v6
-        with:
-          repository: theos/theos
-          ref: 9bc73406cf80b711ef4d02c15ff1dedc4478a275
-          path: theos
-          submodules: recursive
+        run: |
+          git clone -q --recurse-submodules --shallow-submodules --depth=1 \
+            https://github.com/theos/theos.git
+          git -C theos fetch -q --depth=1 origin 9bc73406cf80b711ef4d02c15ff1dedc4478a275 \
+            && git -C theos checkout -q 9bc73406cf80b711ef4d02c15ff1dedc4478a275 \
+            || true
+          git -C theos submodule update --init --recursive --depth=1
 
       - name: Download iOS SDK
         if: steps.theos.outputs.cache-hit != 'true'
         run: |
-          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks/
-          cd sdks
-          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
-          git checkout
+          git clone -q -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git sdks
+          git -C sdks sparse-checkout set --no-cone iPhoneOS16.5.sdk
+          git -C sdks checkout -q
           mkdir -p "$THEOS/sdks"
-          mv *.sdk "$THEOS/sdks"
+          mv sdks/*.sdk "$THEOS/sdks"
+
+      - name: Download clang/lld toolchain
+        if: steps.theos.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$THEOS/toolchain"
+          cd "$THEOS/toolchain"
+          curl -sSL -o st.tar.xz \
+            https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz
+          tar -xJf st.tar.xz
+          rm st.tar.xz
+          test -x linux/iphone/bin/clang
 
       - name: Build MapsPlus.dylib
         run: |
           STAMP="$(date +%-y.%-m.%-d)-${{ github.run_number }}"
           echo "APP_VERSION=$STAMP" >> "$GITHUB_ENV"
-          make clean package DEBUG=0 FINALPACKAGE=1 MP_VERSION="$STAMP"
+          THEOS_SETUP_QUIET=yes make clean package DEBUG=0 FINALPACKAGE=1 MP_VERSION="$STAMP"
           file .theos/obj/MapsPlus.dylib | grep 'Mach-O 64-bit'
-          otool -l .theos/obj/MapsPlus.dylib | grep -A2 LC_ID_DYLIB
-
-      - name: Hide sensitive inputs
-        uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
-        with:
-          exclude_inputs: bundle_id,display_name,ipa_url
 
       - name: Download and validate base IPA
         run: |
-          wget "${{ github.event.inputs.ipa_url }}" --no-verbose --tries=3 --retry-connrefused -O maps-base.ipa
-          file_type=$(file --mime-type -b maps-base.ipa)
-          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
-            echo "::error::Validation failed: not a valid IPA. Detected type: $file_type."
-            exit 1
-          fi
+          curl -sSL --retry 3 -o maps-base.ipa "${{ github.event.inputs.ipa_url }}"
+          file maps-base.ipa | grep -E 'Zip archive|iOS App'
           python3 scripts/check_base.py maps-base.ipa
 
-      - name: Install cyan
-        run: pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/740d3716dcd98c20c000f12cdb88f1f0b2a533a4.zip
+      - name: Install cyan (pyzule-rw)
+        run: |
+          python3 -m venv ~/.venvs/cyan
+          ~/.venvs/cyan/bin/pip install --quiet \
+            https://github.com/asdfzxcvbn/pyzule-rw/archive/740d3716dcd98c20c000f12cdb88f1f0b2a533a4.zip
+          echo "$HOME/.venvs/cyan/bin" >> "$GITHUB_PATH"
 
       - name: Inject tweak into base IPA
         run: |
@@ -123,7 +115,7 @@ jobs:
           echo "IPA_NAME=$NEW" >> "$GITHUB_ENV"
 
       - name: Upload to GitHub Releases
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: mapsplus-${{ github.run_number }}
           name: "Maps Plus (${{ env.APP_VERSION }})"
@@ -140,8 +132,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # API-only deletes: no guaranteed git checkout on the shared runner,
-          # so avoid `gh release delete --cleanup-tag` (it shells out to git).
           TAG="mapsplus-${{ github.run_number }}"
           OLD_TAGS=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
                       --jq '.[].tag_name' \
@@ -151,14 +141,9 @@ jobs:
             echo "Pruning superseded release $OLD"
             REL_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$OLD" --jq .id)
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$REL_ID"
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$OLD" || true
+            git push origin --delete "$OLD" 2>/dev/null \
+              || gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$OLD" || true
           done
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mapsplus-ipa
-          path: ${{ env.IPA_NAME }}
 
       - name: Output Release URL
         run: |

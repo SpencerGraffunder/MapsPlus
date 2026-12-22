@@ -25,14 +25,28 @@ a decrypted base app + an injected tweak, released as a sideloadable `.ipa`.
 
 ## Releases
 
-The `Create Maps Plus app` workflow takes a decrypted base IPA URL (default:
-[decrypt.stream](https://decrypt.stream/app/com.google.Maps)'s cached dump of
-the current App Store build) and publishes a GitHub Release with
-`MapsPlus-<yy.m.d>-<run>.ipa`.
+The `Create Maps Plus app` workflow runs on `ubuntu-latest` (no Mac runner
+needed): theos builds the tweak, [cyan] (pyzule-rw) injects it into the base
+IPA URL you give it (default: [decrypt.stream](https://decrypt.stream/app/com.google.Maps)'s
+cached dump of the current decrypted App Store build), audits the output, and
+publishes a rolling GitHub Release with only the newest `MapsPlus-<yy.m.d>-<run>.ipa`.
 
 Install with **LiveContainer**, **Sideloadly**, **ESign**, or any signer.
 The bundle id is changed to `com.google.Maps.plus` so it coexists with the
 App Store Maps.
+
+## Status
+
+The dylib build, cyan injection, and package audit are all proven on Linux.
+The behavioral hook points below are the design bets that need a first drive:
+
+1. Start navigation — is any spoken guidance still audible? (If yes, this Maps
+   build uses its own audio pipeline and `AVSpeechSynthesizer` is not the cue
+   path — needs a re-point.)
+2. Does the ding sound roughly where you expect?
+3. *Test ding* from the panel (exercises our audio path only; works regardless).
+4. Sponsored placements gone, nothing else broken?
+5. Google sign-in + core navigation still OK.
 
 ## Caveats
 
