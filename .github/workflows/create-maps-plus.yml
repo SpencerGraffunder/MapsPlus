@@ -88,7 +88,10 @@ jobs:
 
       - name: Download and validate base IPA
         run: |
-          curl -sSL --retry 3 -o maps-base.ipa "${{ github.event.inputs.ipa_url }}"
+          # decrypt.stream sits behind Cloudflare and 403s default curl UAs
+          curl -sSLf --retry 3 \
+            -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" \
+            -o maps-base.ipa "${{ github.event.inputs.ipa_url }}"
           file maps-base.ipa | grep -E 'Zip archive|iOS App'
           python3 scripts/check_base.py maps-base.ipa
 
