@@ -4,7 +4,8 @@ import zipfile, plistlib, struct, math, collections, sys
 
 path = sys.argv[1]
 z = zipfile.ZipFile(path)
-info = [n for n in z.namelist() if n.count('/') == 1 and n.endswith('.app/Info.plist')]
+info = [n for n in z.namelist()
+        if n.startswith('Payload/') and n.count('/') == 2 and n.endswith('.app/Info.plist')]
 assert len(info) == 1, f'unexpected Payload layout: {info}'
 pl = plistlib.loads(z.read(info[0]))
 assert pl['CFBundleIdentifier'] == 'com.google.Maps', pl['CFBundleIdentifier']
