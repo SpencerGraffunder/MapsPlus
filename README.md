@@ -25,11 +25,13 @@ a decrypted base app + an injected tweak, released as a sideloadable `.ipa`.
 
 ## Releases
 
-The `Create Maps Plus app` workflow runs on `ubuntu-latest` (no Mac runner
-needed): theos builds the tweak, [cyan] (pyzule-rw) injects it into the base
-IPA URL you give it (default: [decrypt.stream](https://decrypt.stream/app/com.google.Maps)'s
-cached dump of the current decrypted App Store build), audits the output, and
-publishes a rolling GitHub Release with only the newest `MapsPlus-<yy.m.d>-<run>.ipa`.
+The `Create Maps Plus app` workflow mirrors YouTube Plus: an `ubuntu-latest`
+job builds the tweak with theos, then the **nuclear-mac** runner (the MBA)
+downloads the base IPA URL you give it (default:
+[decrypt.stream](https://decrypt.stream/app/com.google.Maps)'s cached dump of
+the current decrypted App Store build), injects with cyan, audits the output,
+and publishes a rolling GitHub Release with only the newest
+`MapsPlus-<yy.m.d>-<run>.ipa`.
 
 Install with **LiveContainer**, **Sideloadly**, **ESign**, or any signer.
 The bundle id is changed to `com.google.Maps.plus` so it coexists with the
