@@ -1,0 +1,12 @@
+name: Probe base download
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        run: |
+          URL='https://decrypt.stream/api/v1/download/com.google.Maps?region=us'
+          echo "default UA:"; curl -s -o /dev/null -w "  %{http_code} size=%{size_download}\n" -r 0-99 "$URL"
+          echo "browser UA:"; curl -s -o /dev/null -w "  %{http_code} size=%{size_download}\n" -r 0-99 -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" -H "Accept: */*" "$URL"
+          echo "no range:";  curl -s -o /dev/null -w "  %{http_code} size=%{size_download} (2s cap)\n" -m 2 "$URL" || echo "  (timeout/abort as expected if download starts)"
