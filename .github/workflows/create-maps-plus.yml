@@ -82,7 +82,7 @@ jobs:
 
       - name: Build MapsPlus.dylib
         run: |
-          THEOS_SETUP_QUIET=yes make clean package DEBUG=0 FINALPACKAGE=1 \
+          THEOS_SETUP_QUIET=yes make clean all DEBUG=0 \
             MP_VERSION="${{ steps.stamp.outputs.version }}"
           file .theos/obj/MapsPlus.dylib | grep 'Mach-O 64-bit'
 
